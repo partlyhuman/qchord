@@ -8,9 +8,16 @@ Debug.Assert(args.Length > 0, "First argument = path to 94b file");
 string inputPath = args[0];
 byte[] bytes = File.ReadAllBytes(inputPath);
 
+Soundbank98 bank = new Soundbank98(bytes);
+
+using var outStream = File.OpenWrite("/tmp/out.bin");
+bank.Write(new BinaryWriter(outStream));
+outStream.Close();
+
+/*
 for (int offset = 0; offset < bytes.Length;)
 {
-    RiffChunk chunk = new RiffChunk(bytes, ref offset);
+    RiffChunk chunk = new RiffChunk(ref bytes, ref offset);
     Console.WriteLine($"> Chunk {chunk.Id} length {chunk.Data.Length}");
     switch (chunk.Id)
     {
@@ -182,6 +189,7 @@ for (int offset = 0; offset < bytes.Length;)
             break;
     }
 }
+*/
 
 // Game plan:
 // It's actually NOT THAT BAD, because of the RELOC TABLE!!! AHHHH!!!

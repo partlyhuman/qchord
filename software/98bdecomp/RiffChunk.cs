@@ -1,4 +1,6 @@
 using System.Buffers.Binary;
+using System.Collections.Specialized;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using static System.Text.Encoding;
@@ -20,26 +22,81 @@ static class Utils
     }
 }
 
-readonly record struct RiffChunk
+class Soundbank98
+{
+    public readonly RiffChunk[] Chunks;
+    private readonly Dictionary<string, RiffChunk> chunksById;
+    public RiffChunk this[string chunkId] => chunksById[chunkId];
+
+    public Soundbank98(byte[] bytes)
+    {
+        List<RiffChunk> chunks = [];
+        chunksById = new();
+
+        using BinaryReader reader = new(new MemoryStream(bytes));
+        while (reader.BaseStream.Position < reader.BaseStream.Length)
+        {
+            RiffChunk chunk = new(reader);
+            chunks.Add(chunk);
+            chunksById.Add(chunk.Id, chunk);
+        }
+
+        // for (int offset = 0; offset < bytes.Length;)
+        // {
+        //     RiffChunk chunk = new(ref bytes, ref offset);
+        //     chunks.Add(chunk);
+        //     chunksById.Add(chunk.Id, chunk);
+        // }
+
+        Chunks = chunks.ToArray();
+    }
+
+    public void Write(BinaryWriter writer)
+    {
+        foreach (var chunk in Chunks)
+        {
+            chunk.Write(writer);
+        }
+    }
+}
+
+class RiffChunk
 {
     public readonly string Id;
-    public readonly Memory<byte> Memory;
+    public readonly byte[] Memory;
 
-    public RiffChunk(Memory<byte> memory, ref int offset)
+    public RiffChunk(ref byte[] memory, ref int offset)
     {
-        Id = ASCII.GetString(memory.Span.Slice(offset, 4));
+        Id = ASCII.GetString(memory[offset..(offset + 4)]);
         offset += 4;
-        Int32 len = BinaryPrimitives.ReadInt32LittleEndian(memory.Span[offset..]);
+        Int32 len = BinaryPrimitives.ReadInt32LittleEndian(memory[offset..]);
         offset += sizeof(Int32);
-        Memory = memory.Slice(offset, len);
+        // Copy
+        Memory = memory[offset..(offset + len)];
         offset += len;
     }
 
-    public Span<byte> Data => Memory.Span;
+    public RiffChunk(BinaryReader reader)
+    {
+        Id = ASCII.GetString(reader.ReadBytes(4));
+        var len = reader.ReadInt32();
+        Memory = reader.ReadBytes(len);
+    }
+
+    public Span<byte> Data => Memory.AsSpan();
 
     public T ReadStructAtWord<T>(int offsetWords) where T : struct
     {
         return MemoryMarshal.Read<T>(Data[(offsetWords * sizeof(UInt16))..]);
+    }
+
+    public void Write(BinaryWriter writer)
+    {
+        char[] id = Id.ToCharArray();
+        Debug.Assert(id.Length == 4);
+        writer.Write(id);
+        writer.Write((Int32)Memory.Length);
+        writer.Write(Memory);
     }
 }
 
