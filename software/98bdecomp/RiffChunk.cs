@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using System.Runtime.InteropServices;
+using System.Text;
 using static System.Text.Encoding;
 
 namespace _98bdecomp;
@@ -18,58 +20,48 @@ static class Utils
     }
 }
 
-unsafe struct RiffHeader
+readonly record struct RiffChunk
 {
-    private fixed byte id[4];
-    public UInt32 Length;
+    public readonly string Id;
+    public readonly Memory<byte> Memory;
 
-    public string Id
+    public RiffChunk(Memory<byte> memory, ref int offset)
     {
-        get
-        {
-            fixed (byte* idPtr = id) return ASCII.GetString(idPtr, 4);
-        }
+        Id = ASCII.GetString(memory.Span.Slice(offset, 4));
+        offset += 4;
+        Int32 len = BinaryPrimitives.ReadInt32LittleEndian(memory.Span[offset..]);
+        offset += sizeof(Int32);
+        Memory = memory.Slice(offset, len);
+        offset += len;
+    }
+
+    public Span<byte> Data => Memory.Span;
+
+    public T ReadStructAtWord<T>(int offsetWords) where T : struct
+    {
+        return MemoryMarshal.Read<T>(Data[(offsetWords * sizeof(UInt16))..]);
     }
 }
 
-ref struct RiffChunk
+record struct PriorityData
 {
-    public RiffHeader Header;
-    public Span<byte> Data;
-
-    public RiffChunk(Span<byte> span, ref int offset)
-    {
-        int len = Marshal.SizeOf<RiffHeader>();
-        Header = MemoryMarshal.Read<RiffHeader>(span.Slice(offset, len));
-        offset += len;
-
-        len = (int)Header.Length;
-        Data = span.Slice(offset, len);
-        offset += len;
-    }
-}
-
-unsafe struct PriorityData
-{
-    private fixed byte name[8];
+    public readonly string Name;
     public readonly UInt16 Priority;
 
-    public string Name
+    public PriorityData(Span<byte> span)
     {
-        get
-        {
-            fixed (byte* namePtr = name) return ASCII.GetString(namePtr, 8);
-        }
+        Name = ASCII.GetString(span[..8]);
+        Priority = BinaryPrimitives.ReadUInt16LittleEndian(span[8..]);
     }
 }
 
 [StructLayout(LayoutKind.Sequential)]
-readonly struct InstrumentTableData
+struct InstrumentTableData
 {
-    public readonly UInt16 ProgramNumber;
-    public readonly byte VariationNumber;
-    public readonly byte ParamPageNumber;
-    public readonly UInt16 ParamPointer;
+    public UInt16 ProgramNumber;
+    public byte VariationNumber;
+    public byte ParamPageNumber;
+    public UInt16 ParamPointer;
 
     public override string ToString() =>
         $"{nameof(InstrumentTableData)} program {ProgramNumber} (hex {ProgramNumber:x}) variation {VariationNumber} in PARA @ 0x{ParamPointer:x04}";
@@ -223,7 +215,7 @@ readonly struct MA1
 }
 
 // VARIABLE SIZE, NOT STRUCT
-record MA2(UInt16 Field0, UInt16 Field1, UInt16? Field2 = null)
+record struct MA2(UInt16 Field0, UInt16 Field1, UInt16? Field2 = null)
 {
     public bool IsFreqType() => (Field1 & 0b1) == 0;
 
@@ -273,7 +265,7 @@ readonly struct MX
 }
 
 // Dynamic size
-record MY(UInt16 Field0, UInt16? Field1 = null)
+record struct MY(UInt16 Field0, UInt16? Field1 = null)
 {
     private readonly UInt16 xferField0;
     private readonly UInt16 amplitudeField0;
@@ -314,7 +306,7 @@ readonly struct Modulator
     }
 }
 
-record Envelope(UInt16 Header, Envelope.Segment[] Segments)
+record struct Envelope(UInt16 Header, Envelope.Segment[] Segments)
 {
     public enum EnvelopeSegment
     {
@@ -325,7 +317,7 @@ record Envelope(UInt16 Header, Envelope.Segment[] Segments)
         EndAtSustainPoint = 4,
     }
 
-    public record struct Segment(EnvelopeSegment Type, UInt16 Field0, UInt16 Field1);
+    public record struct Segment(EnvelopeSegment Type, UInt16 Field0, UInt16? Field1 = null);
 
     private const int MaxSegments = 8;
 
@@ -343,11 +335,11 @@ record Envelope(UInt16 Header, Envelope.Segment[] Segments)
                     break;
                 case EnvelopeSegment.Continue:
                 case EnvelopeSegment.SustainPoint:
-                    yield return new Segment(type, segment, default);
+                    yield return new Segment(type, segment);
                     break;
                 case EnvelopeSegment.End:
                 case EnvelopeSegment.EndAtSustainPoint:
-                    yield return new Segment(type, segment, default);
+                    yield return new Segment(type, segment);
                     yield break;
                 default:
                     throw new ArgumentOutOfRangeException($"Encountered code ${type} out of range");
@@ -367,7 +359,7 @@ record Envelope(UInt16 Header, Envelope.Segment[] Segments)
 }
 
 [StructLayout(LayoutKind.Sequential)]
-public struct PtrTab
+struct PtrTab
 {
     public readonly UInt16 Mix1Value;
     public readonly UInt16 Mix1Address;
@@ -395,8 +387,9 @@ public struct PtrTab
     public override string ToString() => $"{nameof(PtrTab)} with {CountMixesUsed()} mixes";
 }
 
+// Size necessary, would normally align to 8
 [StructLayout(LayoutKind.Sequential, Size = 6)]
-public struct RelocEntry
+struct RelocEntry
 {
     public UInt32 Pointer;
     public PointerType Type;

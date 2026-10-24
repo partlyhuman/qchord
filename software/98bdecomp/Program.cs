@@ -8,17 +8,16 @@ Debug.Assert(args.Length > 0, "First argument = path to 94b file");
 string inputPath = args[0];
 byte[] bytes = File.ReadAllBytes(inputPath);
 
-Span<byte> buffer = bytes.AsSpan();
-
-for (int offset = 0; offset < buffer.Length;)
+for (int offset = 0; offset < bytes.Length;)
 {
     RiffChunk chunk = new RiffChunk(bytes, ref offset);
-    Console.WriteLine($"> Chunk {chunk.Header.Id} length {chunk.Data.Length}");
-    switch (chunk.Header.Id)
+    Console.WriteLine($"> Chunk {chunk.Id} length {chunk.Data.Length}");
+    switch (chunk.Id)
     {
         case "PRIO":
         {
-            PriorityData prio = MemoryMarshal.Read<PriorityData>(chunk.Data);
+            PriorityData prio = new PriorityData(chunk.Data);
+            // PriorityData prio = chunk.ReadStructAtWord<PriorityData>(0);
             Console.WriteLine($"Soundbank {prio.Name} priority {prio.Priority}");
             break;
         }
@@ -51,9 +50,6 @@ for (int offset = 0; offset < buffer.Length;)
             // Easier to parse this as a stream where we can consume variable sizes
             using Stream chunkStream = new MemoryStream(bytes, offset - chunk.Data.Length, chunk.Data.Length);
             using BinaryReader reader = new BinaryReader(chunkStream);
-
-            var globalBase = offset - chunk.Data.Length;
-            // Just worry about one for now
 
             // 1. grab split definitions until the last one
             InstrumentSplitDefinition[] splits = InstrumentSplitDefinition.ReadAllSplits(reader).ToArray();
@@ -156,13 +152,12 @@ for (int offset = 0; offset < buffer.Length;)
                     Console.WriteLine($"{keyboardTableCount} keyboard tables... not implemented/needed");
                 }
 
-                // Ptrpab table definitions
+                // Ptrtab table definitions
                 Console.Write($"Pointer table @{sound.PtrtabPointer:x04}: ");
-                PtrTab ptrtab = MemoryMarshal.Read<PtrTab>(chunk.Data[(sound.PtrtabPointer * sizeof(UInt16))..]);
+                PtrTab ptrtab = chunk.ReadStructAtWord<PtrTab>(sound.PtrtabPointer);
                 Console.WriteLine(ptrtab);
             }
 
-            Debugger.Break();
             break;
         }
         case "RLOC":
@@ -183,7 +178,7 @@ for (int offset = 0; offset < buffer.Length;)
             break;
         }
         default:
-            throw new ArgumentOutOfRangeException($"Unexpected chunk {chunk.Header.Id}");
+            throw new ArgumentOutOfRangeException($"Unexpected chunk {chunk.Id}");
             break;
     }
 }
