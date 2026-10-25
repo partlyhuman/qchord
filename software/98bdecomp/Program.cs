@@ -3,15 +3,105 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using _98bdecomp;
+using static _98bdecomp.Constants;
 
-Debug.Assert(args.Length > 0, "First argument = path to 94b file");
-string inputPath = args[0];
-byte[] bytes = File.ReadAllBytes(inputPath);
+Debug.Assert(args.Length > 2, "Usage: 98bdecomp [base.98b] [donor.98b] [output.98b]");
 
-Soundbank98 bank = new Soundbank98(bytes);
+// we'll modify the base bank
+Soundbank98 bank = new(File.ReadAllBytes(args[0]));
+Soundbank98 donorBank = new(File.ReadAllBytes(args[1]));
 
-using var outStream = File.OpenWrite("/tmp/out.bin");
+void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
+{
+    var donorParaAbsoluteStartBytes = donorBank[PARA].OriginalFilePositionAbsoluteBytes;
+    var donorParaWords = donorBank[PARA].AsSpanOf<UInt16>();
+    var donorRelocs = donorBank[RLOC].AsSpanOf<RelocEntry>();
+
+    // We're going to be concatenating donor PARA after base PARA so all donor PARA-space addresses shift up this much, e.g. 0 -> new start
+    UInt16 paraAddressShift = (UInt16)bank[PARA].AsSpanOf<Int16>().Length;
+    // TODO verify 
+
+    // We're going to be concatenating donor SAMP after base SAMP, and also assuming that the donor samples fit in the remaining size of that page (limitation)
+    // So donor's first page is the same as the original last page
+    var baseSampleLenWords = bank[SAMP].AsSpanOf<Int16>().Length;
+    var samplePageShift = baseSampleLenWords / SamplePageSizeInWords;
+    // And the offset we apply to any donor sample is the end of samples in the last base page
+    var sampleAddressShift = baseSampleLenWords - (samplePageShift * SamplePageSizeInWords);
+    // Now let's verify the donor samples fit in the remainder of the last page
+    var donorSampleLenWords = donorBank[SAMP].AsSpanOf<Int16>().Length;
+    Debug.Assert(sampleAddressShift + donorSampleLenWords <= SamplePageSizeInWords,
+        "Donor samples don't fit in remaining page size, this is a limitation");
+
+    Console.WriteLine($"Remapping {donorRelocs.Length} relocs from donor bank.");
+    Console.WriteLine($"Relocating paraAddressShift={paraAddressShift} samplePageShift={samplePageShift} sampleAddressShift={sampleAddressShift}");
+
+    for (var i = 0; i < donorRelocs.Length; i++)
+    {
+        var reloc = donorRelocs[i];
+        // original pointer is in bytes 
+        var ptr = (reloc.Pointer - donorParaAbsoluteStartBytes) / 2;
+        Console.WriteLine($"Reloc {i} pointer {reloc.Pointer} {ptr}");
+        // continue;
+        switch (reloc.Type)
+        {
+            case RelocEntry.PointerType.Param:
+            {
+                // TODO check page boundary after moving
+                donorParaWords[ptr] += paraAddressShift;
+                break;
+            }
+            case RelocEntry.PointerType.MA2Page:
+            {
+                // MA2 frequency object, 3 words
+                var ma2 = donorParaWords.Slice(ptr, 3);
+                // Could assert TYP bit here is 0 for MA2 frequency object
+                // sample page number = upper 10 bits of word 3 of MA2
+                // NOTE we only support the existing number being 0 anyway, we don't support added samples crossing a page boundary
+                var value = ma2[2] >> 6;
+                value += samplePageShift;
+                ma2[2] = (UInt16)((ma2[2] & 0b111111) | (value << 6));
+                break;
+            }
+            case RelocEntry.PointerType.MA2Loop:
+            {
+                // MA2 Xfer object, 2 words
+                var xfer = donorParaWords.Slice(ptr, 2);
+                // See packing table in prosound.doc
+                Int32 value = xfer[1] >> 4 | xfer[0] << 12;
+                value += sampleAddressShift * 1024; // Not sure why the scale
+                xfer[0] = (UInt16)(value >> 12);
+                xfer[1] = (UInt16)( /*(xfer[1] & 0b1111) |*/ (value << 4));
+                break;
+            }
+            case RelocEntry.PointerType.MBEnd:
+            {
+                // MB object, 2 words
+                var mb = donorParaWords.Slice(ptr, 2);
+                // See packing table in prosound.doc
+                Int32 value = mb[0] >> 4 | mb[1] << 12;
+                value += sampleAddressShift * 16384; // Not sure why the scale
+                mb[0] = (UInt16)( /*(mb[0] & 0b1111) |*/ value << 4);
+                mb[1] = (UInt16)(value >> 12);
+                break;
+            }
+            default:
+                throw new ArgumentOutOfRangeException();
+        }
+
+        // IN ALL CASES, Move reloc entry pointer into para
+        reloc.Pointer += paraAddressShift * 2;
+        donorRelocs[i] = reloc;
+    }
+}
+
+RelocateDonorPointers(bank, donorBank);
+bank[PARA].Append(donorBank[PARA].Data);
+bank[SAMP].Append(donorBank[SAMP].Data);
+bank[RLOC].Append(donorBank[RLOC].Data);
+
+using var outStream = File.OpenWrite(args[2]);
 bank.Write(new BinaryWriter(outStream));
+Console.Write($"Done. Wrote {outStream.Position} bytes to {args[2]}");
 outStream.Close();
 
 /*

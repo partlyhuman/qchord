@@ -22,6 +22,18 @@ static class Utils
     }
 }
 
+static class Constants
+{
+    public const string PRIO = "PRIO";
+    public const string IMAP = "IMAP";
+    public const string PARA = "PARA";
+    public const string RLOC = "RLOC";
+    public const string SAMP = "SAMP";
+
+    public const int SamplePageSizeInWords = 0x40000;
+    public const int ParamPageSizeInWords = 0x10000;
+}
+
 class Soundbank98
 {
     public readonly RiffChunk[] Chunks;
@@ -43,7 +55,7 @@ class Soundbank98
 
         // for (int offset = 0; offset < bytes.Length;)
         // {
-        //     RiffChunk chunk = new(ref bytes, ref offset);
+        //     RiffChunk chunk = new(bytes, ref offset);
         //     chunks.Add(chunk);
         //     chunksById.Add(chunk.Id, chunk);
         // }
@@ -60,34 +72,52 @@ class Soundbank98
     }
 }
 
+/// <summary>
+/// Chunk that owns its own memory
+/// </summary>
 class RiffChunk
 {
     public readonly string Id;
-    public readonly byte[] Memory;
+    private byte[] _memory;
+    public readonly int OriginalFilePositionAbsoluteBytes;
 
-    public RiffChunk(ref byte[] memory, ref int offset)
+    public RiffChunk(byte[] memory, ref int offset)
     {
+        OriginalFilePositionAbsoluteBytes = offset;
         Id = ASCII.GetString(memory[offset..(offset + 4)]);
         offset += 4;
         Int32 len = BinaryPrimitives.ReadInt32LittleEndian(memory[offset..]);
         offset += sizeof(Int32);
         // Copy
-        Memory = memory[offset..(offset + len)];
+        _memory = memory[offset..(offset + len)];
         offset += len;
     }
 
     public RiffChunk(BinaryReader reader)
     {
+        OriginalFilePositionAbsoluteBytes = (int)reader.BaseStream.Position;
         Id = ASCII.GetString(reader.ReadBytes(4));
         var len = reader.ReadInt32();
-        Memory = reader.ReadBytes(len);
+        _memory = reader.ReadBytes(len);
     }
 
-    public Span<byte> Data => Memory.AsSpan();
+    public Span<byte> Data => _memory.AsSpan();
 
     public T ReadStructAtWord<T>(int offsetWords) where T : struct
     {
         return MemoryMarshal.Read<T>(Data[(offsetWords * sizeof(UInt16))..]);
+    }
+
+    public Span<T> AsSpanOf<T>() where T : struct
+    {
+        return MemoryMarshal.Cast<byte, T>(Data);
+    }
+
+    public void Append(Span<byte> other)
+    {
+        var oldLength = _memory.Length;
+        Array.Resize(ref _memory, oldLength + other.Length);
+        other.CopyTo(_memory[oldLength..]);
     }
 
     public void Write(BinaryWriter writer)
@@ -95,8 +125,8 @@ class RiffChunk
         char[] id = Id.ToCharArray();
         Debug.Assert(id.Length == 4);
         writer.Write(id);
-        writer.Write((Int32)Memory.Length);
-        writer.Write(Memory);
+        writer.Write((Int32)_memory.Length);
+        writer.Write(_memory);
     }
 }
 
@@ -448,7 +478,7 @@ struct PtrTab
 [StructLayout(LayoutKind.Sequential, Size = 6)]
 struct RelocEntry
 {
-    public UInt32 Pointer;
+    public Int32 Pointer;
     public PointerType Type;
     public byte Block;
 
