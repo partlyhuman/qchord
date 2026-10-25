@@ -13,51 +13,52 @@ Soundbank98 donorBank = new(File.ReadAllBytes(args[1]));
 
 void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
 {
-    var donorParaAbsoluteStartBytes = donorBank[PARA].OriginalFilePositionAbsoluteBytes;
-    var donorParaWords = donorBank[PARA].AsSpanOf<UInt16>();
     var donorRelocs = donorBank[RLOC].AsSpanOf<RelocEntry>();
 
     // We're going to be concatenating donor PARA after base PARA so all donor PARA-space addresses shift up this much, e.g. 0 -> new start
-    UInt16 paraAddressShift = (UInt16)bank[PARA].AsSpanOf<Int16>().Length;
+    UInt16 paraAddressInWordsShift = (UInt16)bank[PARA].AsSpanOf<UInt16>().Length;
     // TODO verify 
 
     // We're going to be concatenating donor SAMP after base SAMP, and also assuming that the donor samples fit in the remaining size of that page (limitation)
     // So donor's first page is the same as the original last page
-    var baseSampleLenWords = bank[SAMP].AsSpanOf<Int16>().Length;
+    var baseSampleLenWords = bank[SAMP].AsSpanOf<UInt16>().Length;
     var samplePageShift = baseSampleLenWords / SamplePageSizeInWords;
     // And the offset we apply to any donor sample is the end of samples in the last base page
     var sampleAddressShift = baseSampleLenWords - (samplePageShift * SamplePageSizeInWords);
     // Now let's verify the donor samples fit in the remainder of the last page
-    var donorSampleLenWords = donorBank[SAMP].AsSpanOf<Int16>().Length;
+    var donorSampleLenWords = donorBank[SAMP].AsSpanOf<UInt16>().Length;
     Debug.Assert(sampleAddressShift + donorSampleLenWords <= SamplePageSizeInWords,
         "Donor samples don't fit in remaining page size, this is a limitation");
 
     Console.WriteLine($"Remapping {donorRelocs.Length} relocs from donor bank.");
-    Console.WriteLine($"Relocating paraAddressShift={paraAddressShift} samplePageShift={samplePageShift} sampleAddressShift={sampleAddressShift}");
+    Console.WriteLine(
+        $"Relocating paraAddressShift={paraAddressInWordsShift} samplePageShift={samplePageShift} sampleAddressShift={sampleAddressShift}");
 
     for (var i = 0; i < donorRelocs.Length; i++)
     {
         var reloc = donorRelocs[i];
-        // original pointer is in bytes 
-        var ptr = (reloc.Pointer - donorParaAbsoluteStartBytes) / 2;
-        Console.WriteLine($"Reloc {i} pointer {reloc.Pointer} {ptr}");
-        // continue;
+        Span<byte> data = donorBank.Data[reloc.Pointer..];
+        Console.WriteLine($"Reloc {i} pointer {reloc.Pointer} byte here={data[0]:x02} {data[1]:x02}");
+
         switch (reloc.Type)
         {
             case RelocEntry.PointerType.Param:
             {
                 // TODO check page boundary after moving
-                donorParaWords[ptr] += paraAddressShift;
+                MemoryMarshal.AsRef<UInt16>(data) += paraAddressInWordsShift;
+                Console.WriteLine($"After byte here={data[0]:x02} {data[1]:x02}");
+
                 break;
             }
             case RelocEntry.PointerType.MA2Page:
             {
                 // MA2 frequency object, 3 words
-                var ma2 = donorParaWords.Slice(ptr, 3);
+                var ma2 = MemoryMarshal.Cast<byte, UInt16>(data)[..3];
                 // Could assert TYP bit here is 0 for MA2 frequency object
                 // sample page number = upper 10 bits of word 3 of MA2
                 // NOTE we only support the existing number being 0 anyway, we don't support added samples crossing a page boundary
                 var value = ma2[2] >> 6;
+                Debug.Assert(value == 0, "Only support page 0 in donor");
                 value += samplePageShift;
                 ma2[2] = (UInt16)((ma2[2] & 0b111111) | (value << 6));
                 break;
@@ -65,22 +66,22 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
             case RelocEntry.PointerType.MA2Loop:
             {
                 // MA2 Xfer object, 2 words
-                var xfer = donorParaWords.Slice(ptr, 2);
+                var xfer = MemoryMarshal.Cast<byte, UInt16>(data)[..2];
                 // See packing table in prosound.doc
                 Int32 value = xfer[1] >> 4 | xfer[0] << 12;
-                value += sampleAddressShift * 1024; // Not sure why the scale
+                value += sampleAddressShift; //* 1024; // Not sure why the scale
                 xfer[0] = (UInt16)(value >> 12);
-                xfer[1] = (UInt16)( /*(xfer[1] & 0b1111) |*/ (value << 4));
+                xfer[1] = (UInt16)((xfer[1] & 0b1111) | (value << 4));
                 break;
             }
             case RelocEntry.PointerType.MBEnd:
             {
                 // MB object, 2 words
-                var mb = donorParaWords.Slice(ptr, 2);
+                var mb = MemoryMarshal.Cast<byte, UInt16>(data)[..2];
                 // See packing table in prosound.doc
                 Int32 value = mb[0] >> 4 | mb[1] << 12;
-                value += sampleAddressShift * 16384; // Not sure why the scale
-                mb[0] = (UInt16)( /*(mb[0] & 0b1111) |*/ value << 4);
+                value += sampleAddressShift; // * 16384; // Not sure why the scale
+                mb[0] = (UInt16)((mb[0] & 0b1111) | value << 4);
                 mb[1] = (UInt16)(value >> 12);
                 break;
             }
@@ -89,18 +90,19 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
         }
 
         // IN ALL CASES, Move reloc entry pointer into para
-        reloc.Pointer += paraAddressShift * 2;
+        reloc.Pointer += bank[PARA].Data.Length;
         donorRelocs[i] = reloc;
     }
 }
 
 RelocateDonorPointers(bank, donorBank);
-bank[PARA].Append(donorBank[PARA].Data);
-bank[SAMP].Append(donorBank[SAMP].Data);
-bank[RLOC].Append(donorBank[RLOC].Data);
+bank[PARA] = new RiffChunk(bank[PARA], donorBank[PARA]);
+bank[RLOC] = new RiffChunk(bank[RLOC], donorBank[RLOC]);
+bank[SAMP] = new RiffChunk(bank[SAMP], donorBank[SAMP]);
+bank.Update();
 
 using var outStream = File.OpenWrite(args[2]);
-bank.Write(new BinaryWriter(outStream));
+outStream.Write(bank.Data);
 Console.Write($"Done. Wrote {outStream.Position} bytes to {args[2]}");
 outStream.Close();
 
