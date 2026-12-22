@@ -40,6 +40,7 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
         Span<byte> data = donorBank.Data[reloc.Pointer..];
         Console.WriteLine($"Reloc {i} pointer {reloc.Pointer} byte here={data[0]:x02} {data[1]:x02}");
 
+        // Modify the pointer this reloc entry is referring to
         switch (reloc.Type)
         {
             case RelocEntry.PointerType.Param:
@@ -69,7 +70,7 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
                 var xfer = MemoryMarshal.Cast<byte, UInt16>(data)[..2];
                 // See packing table in prosound.doc
                 Int32 value = xfer[1] >> 4 | xfer[0] << 12;
-                value += sampleAddressShift; //* 1024; // Not sure why the scale
+                value += sampleAddressShift * 1024; // uses subsample indexing
                 xfer[0] = (UInt16)(value >> 12);
                 xfer[1] = (UInt16)((xfer[1] & 0b1111) | (value << 4));
                 break;
@@ -79,18 +80,23 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
                 // MB object, 2 words
                 var mb = MemoryMarshal.Cast<byte, UInt16>(data)[..2];
                 // See packing table in prosound.doc
-                Int32 value = mb[0] >> 4 | mb[1] << 12;
-                value += sampleAddressShift; // * 16384; // Not sure why the scale
-                mb[0] = (UInt16)((mb[0] & 0b1111) | value << 4);
-                mb[1] = (UInt16)(value >> 12);
+                Int32 value = mb[0] | (mb[1] << 16);
+                value += sampleAddressShift * 0x4000;
+                mb[0] = (UInt16)(value & 0xFFFF);
+                mb[1] = (UInt16)(value >> 16);
                 break;
             }
             default:
                 throw new ArgumentOutOfRangeException();
         }
 
-        // IN ALL CASES, Move reloc entry pointer into para
-        reloc.Pointer += bank[PARA].Data.Length;
+        // After we concatenate, these pointers have to point to the same spot in the merged PARA table.
+        // Right now, this pointer is ABSOLUTE into DONOR, and we need it to be ABSOLUTE into CONCATENATED;
+        // One way to do this is subtract off start of PARA in donor (so it's para-relative) and then add the start of the donor PARAs in the post-concatenated file
+        reloc.Pointer = reloc.Pointer
+                        - donorBank[PARA].OriginalFilePositionAbsoluteBytes
+                        + bank[PARA].OriginalFilePositionAbsoluteBytes
+                        + bank[PARA].Data.Length; // Since the donors are concatenated right after the original
         donorRelocs[i] = reloc;
     }
 }

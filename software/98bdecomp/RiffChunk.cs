@@ -98,6 +98,7 @@ class RiffChunk
     public readonly string Id;
     private readonly Memory<byte> _memory;
     public readonly int OriginalFilePositionAbsoluteBytes;
+    public const int HeaderLength = 8;
 
     // This version is in shared memory
     public RiffChunk(byte[] bytes, ref int offset)
