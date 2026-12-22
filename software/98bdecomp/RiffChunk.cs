@@ -78,7 +78,7 @@ class Soundbank98
         Chunks = chunks.ToArray();
     }
 
-    public void Update()
+    public void RewriteFromChunks()
     {
         using MemoryStream ms = new();
         using BinaryWriter writer = new(ms);
