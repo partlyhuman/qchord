@@ -76,21 +76,30 @@ void SanitizeEnvelopes(Soundbank98 bank, int replacementCode = 2)
     }
 }
 
-void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
+// Fix all RLOC entries in both banks so they'll be correct in the merged output file.
+// Relocates donor PARA pointers (the values they point to) for the new PARA/SAMP layout,
+// and adjusts all RLOC entry pointers (absolute file offsets) for the merged file.
+// Assumption: chunk order is PRIO, IMAP, RLOC, PARA, SAMP and PRIO+IMAP don't change size.
+void FixRelocEntries(Soundbank98 bank, Soundbank98 donorBank)
 {
+    int rlocGrowth = donorBank[RLOC].Data.Length;
+
+    // Base RLOC: addresses in PARA will be moving up because RLOC is before it and we're concatenating two RLOCs 
+    var baseRelocs = bank[RLOC].AsSpanOf<RelocEntry>();
+    for (int i = 0; i < baseRelocs.Length; i++)
+    {
+        var r = baseRelocs[i];
+        r.Pointer += rlocGrowth;
+        baseRelocs[i] = r;
+    }
+
+    // Donor RLOC: relocate the values they point to
     var donorRelocs = donorBank[RLOC].AsSpanOf<RelocEntry>();
-
-    // We're going to be concatenating donor PARA after base PARA so all donor PARA-space addresses shift up this much, e.g. 0 -> new start
     UInt16 paraAddressInWordsShift = (UInt16)bank[PARA].AsSpanOf<UInt16>().Length;
-    // TODO verify 
 
-    // We're going to be concatenating donor SAMP after base SAMP, and also assuming that the donor samples fit in the remaining size of that page (limitation)
-    // So donor's first page is the same as the original last page
     var baseSampleLenWords = bank[SAMP].AsSpanOf<UInt16>().Length;
     var samplePageShift = baseSampleLenWords / SamplePageSizeInWords;
-    // And the offset we apply to any donor sample is the end of samples in the last base page
     var sampleAddressShift = baseSampleLenWords - (samplePageShift * SamplePageSizeInWords);
-    // Now let's verify the donor samples fit in the remainder of the last page
     var donorSampleLenWords = donorBank[SAMP].AsSpanOf<UInt16>().Length;
     Debug.Assert(sampleAddressShift + donorSampleLenWords <= SamplePageSizeInWords,
         "Donor samples don't fit in remaining page size, this is a limitation");
@@ -105,7 +114,6 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
         Span<byte> data = donorBank.Data[reloc.Pointer..];
         Console.WriteLine($"Reloc {i} pointer {reloc.Pointer} byte here={data[0]:x02} {data[1]:x02}");
 
-        // Modify the pointer this reloc entry is referring to
         switch (reloc.Type)
         {
             case RelocEntry.PointerType.Param:
@@ -113,7 +121,6 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
                 // TODO check page boundary after moving
                 MemoryMarshal.AsRef<UInt16>(data) += paraAddressInWordsShift;
                 Console.WriteLine($"After byte here={data[0]:x02} {data[1]:x02}");
-
                 break;
             }
             case RelocEntry.PointerType.MA2Page:
@@ -135,7 +142,7 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
                 var xfer = MemoryMarshal.Cast<byte, UInt16>(data)[..2];
                 // See packing table in prosound.doc
                 Int32 value = xfer[1] >> 4 | xfer[0] << 12;
-                value += sampleAddressShift * 1024; // uses subsample indexing
+                value += sampleAddressShift * 1024;
                 xfer[0] = (UInt16)(value >> 12);
                 xfer[1] = (UInt16)((xfer[1] & 0b1111) | (value << 4));
                 break;
@@ -155,19 +162,17 @@ void RelocateDonorPointers(Soundbank98 bank, Soundbank98 donorBank)
                 throw new ArgumentOutOfRangeException();
         }
 
-        // After we concatenate, these pointers have to point to the same spot in the merged PARA table.
-        // Right now, this pointer is ABSOLUTE into DONOR, and we need it to be ABSOLUTE into CONCATENATED;
-        // One way to do this is subtract off start of PARA in donor (so it's para-relative) and then add the start of the donor PARAs in the post-concatenated file
-        reloc.Pointer = reloc.Pointer
-                        - donorBank[PARA].OriginalFilePositionAbsoluteBytes
-                        + bank[PARA].OriginalFilePositionAbsoluteBytes
-                        + bank[PARA].Data.Length; // Since the donors are concatenated right after the original
+        reloc.Pointer = reloc.Pointer // Initially absolute position offset in DONOR file
+                        - donorBank[PARA].OriginalFilePositionAbsoluteBytes // Shift down to donor PARA-relative
+                        + bank[PARA].OriginalFilePositionAbsoluteBytes // Shift up to destination PARA-relative
+                        + rlocGrowth // but PARA comes after RLOC, which will be concatenated
+                        + bank[PARA].Data.Length; // and donor PARA is concatenated after base PARA.
         donorRelocs[i] = reloc;
     }
 }
 
 SanitizeEnvelopes(donorBank);
-RelocateDonorPointers(bank, donorBank);
+FixRelocEntries(bank, donorBank);
 bank[PARA] = new RiffChunk(bank[PARA], donorBank[PARA]);
 bank[RLOC] = new RiffChunk(bank[RLOC], donorBank[RLOC]);
 bank[SAMP] = new RiffChunk(bank[SAMP], donorBank[SAMP]);
