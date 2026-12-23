@@ -24,12 +24,14 @@ A rewriteable reproduction QCard PCB using SMD components. The flash module uses
 
 # [Documentation](docs/)
 
-Including 
+Including my notes and research on:
 
-* my research notes on the Q-Card hardware & connector
-* my reverse-engineered Q-Card format
-* continuing research into the sound bank present on Q-Chord
+* the Q-Card hardware & connector
+* the Q-Card data format
+* the general MIDI sound bank in a Q-Chord
 
 # [Software](software/)
 
-Primarily, the `qcard` command-line tool that can be used to convert MIDI to and from Q-Cards.
+## `qcard` for converting MIDI to Q-Card format and vice-versa, as well as utilities that assist in crafting Q-Card song cartridges
+
+## `98bdecomp` for replacing instruments in a compiled .98b soundfont
