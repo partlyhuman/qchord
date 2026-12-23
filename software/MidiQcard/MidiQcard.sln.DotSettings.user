@@ -21,10 +21,10 @@
 	<s:String x:Key="/Default/Environment/UnitTesting/CreateUnitTestDialog/TestProjectMapping/=D4A81142_002D4518_002D490D_002DA034_002D61E24B39438F/@EntryIndexedValue">Partlyhuman.Qchord.Common.Tests</s:String>
 	<s:String x:Key="/Default/Environment/UnitTesting/CreateUnitTestDialog/TestTemplateMapping/=MSTest/@EntryIndexedValue">d6790ab7-33c2-4425-b2c9-51480cd1a852</s:String>
 	<s:String x:Key="/Default/Environment/UnitTesting/CreateUnitTestDialog/TestTemplateMapping/=NUnit2x/@EntryIndexedValue">c649c6d3-dc04-4bc7-858c-503950f9f194</s:String>
-	<s:String x:Key="/Default/Environment/UnitTesting/UnitTestSessionStore/Sessions/=3b56b3bc_002Deae7_002D4708_002D812e_002D549700325765/@EntryIndexedValue">&lt;SessionState ContinuousTestingMode="0" IsActive="True" Name="MidiFileReaderTest" xmlns="urn:schemas-jetbrains-com:jetbrains-ut-session"&gt;
-  &lt;TestAncestor&gt;
-    &lt;TestId&gt;NUnit3x::9EAF4835-BF02-4009-A9CE-F482C896D49C::net8.0::Partlyhuman.Qchord.Tests.MidiFileReaderTest&lt;/TestId&gt;
-  &lt;/TestAncestor&gt;
+	<s:String x:Key="/Default/Environment/UnitTesting/UnitTestSessionStore/Sessions/=3b56b3bc_002Deae7_002D4708_002D812e_002D549700325765/@EntryIndexedValue">&lt;SessionState ContinuousTestingMode="0" IsActive="True" Name="MidiFileReaderTest" xmlns="urn:schemas-jetbrains-com:jetbrains-ut-session"&gt;&#xD;
+  &lt;TestAncestor&gt;&#xD;
+    &lt;TestId&gt;NUnit3x::9EAF4835-BF02-4009-A9CE-F482C896D49C::net10.0::Partlyhuman.Qchord.Tests.VariableLengthQuantitiesTests&lt;/TestId&gt;&#xD;
+  &lt;/TestAncestor&gt;&#xD;
 &lt;/SessionState&gt;</s:String>
 	
 	

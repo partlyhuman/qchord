@@ -78,9 +78,7 @@ internal static partial class Tabs
         _ => ChordQuality.Maj,
     };
 
-    // ReSharper disable once StringLiteralTypo
-    [GeneratedRegex(@"\b(?<note>[ABCDEFG][#♯b♭]?)\s?(?<quality>m|M|min|Maj|maj|\+|\-|aug|sus|7|7th){0,2}\b")]
-    private static partial Regex TabRegex();
+    private static Regex TabRegex = new(@"\b(?<note>[ABCDEFG][#♯b♭]?)\s?(?<quality>m|M|min|Maj|maj|\+|\-|aug|sus|7|7th){0,2}\b");
 
     public static void ConvertTabs(ConvertTabsOptions opts)
     {
@@ -94,7 +92,7 @@ internal static partial class Tabs
         while (lines.ReadLine() is { } line)
         {
             // Do a little extra work to only process lines that begin with a match - e.g. don't try to match inside lyrics (like the word "am")
-            Match firstMatch = TabRegex().Match(line);
+            Match firstMatch = TabRegex.Match(line);
             if (firstMatch.Success && string.IsNullOrWhiteSpace(line[..firstMatch.Index]))
             {
                 Console.WriteLine(ParseLine(line));
@@ -106,7 +104,7 @@ internal static partial class Tabs
         }
     }
 
-    private static string ParseLine(string line) => TabRegex().Replace(line, match =>
+    private static string ParseLine(string line) => TabRegex.Replace(line, match =>
     {
         if (ParseRoot(match.Groups["note"].Value) is not { } root)
         {
