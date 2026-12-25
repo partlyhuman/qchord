@@ -279,7 +279,39 @@ record struct Envelope(UInt16 Header, Envelope.Segment[] Segments)
 
     public record struct Segment(EnvelopeSegment Type, UInt16 Field0, UInt16? Field1 = null);
 
-    private const int MaxSegments = 8;
+    public const int MaxSegments = 8;
+
+    public static void FixOutOfRangeSegmentTypes(Span<UInt16> data, EnvelopeSegment replaceWith = EnvelopeSegment.SustainPoint)
+    {
+        // UInt16 header = data[0];
+        int i = 1;
+        bool done = false;
+        for (int segmentCount = 0; !done && segmentCount < MaxSegments && i < data.Length; segmentCount++)
+        {
+            UInt16 segment = data[i];
+            EnvelopeSegment type = (EnvelopeSegment)(segment >> 13);
+            switch (type)
+            {
+                case EnvelopeSegment.Loop:
+                    // Loop contains a second UInt16
+                    i += 2;
+                    break;
+                case EnvelopeSegment.Continue:
+                case EnvelopeSegment.SustainPoint:
+                    i++;
+                    break;
+                case EnvelopeSegment.End:
+                case EnvelopeSegment.EndAtSustainPoint:
+                    done = true;
+                    break;
+                default:
+                    Console.WriteLine($"Encountered unrecognized segment type {type:x}");
+                    data[i] = (UInt16)((segment & 0x1FFF) | ((UInt16)replaceWith << 13));
+                    i++;
+                    break;
+            }
+        }
+    }
 
     private static IEnumerable<Segment> ReadSegments(BinaryReader input)
     {
